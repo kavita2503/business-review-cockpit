@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Business Review Cockpit</title>
+<meta name="claude:search" content="A weekly and quarterly business review tool for leaders. Compare plan with actual, forecast capacity, revenue at risk and people cost, test choices beyond hiring, and copy a review summary.">
+<style>
+:root{--bg:#f6f6f2;--card:#fff;--ink:#181b2b;--mute:#5c6073;--acc:#3f3bb3;--line:#e2e0d7;--red:#b3261e;--grn:#1d7a46}
+@media(prefers-color-scheme:dark){:root{--bg:#12131b;--card:#1b1d29;--ink:#eeeef4;--mute:#a8aabd;--acc:#a5a2ff;--line:#2f3141;--red:#ff8a80;--grn:#6fd69a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:30px 18px 60px}
+h1{font:clamp(1.9rem,6vw,2.8rem)/1.12 Georgia,serif;margin:0 0 8px}
+h2{font:1.3rem Georgia,serif;margin:28px 0 10px}
+.mute{color:var(--mute)}
+input,textarea,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;min-width:0}
+button{width:auto;cursor:pointer;background:var(--acc);color:var(--bg);font-weight:600}
+label{font-size:.85rem;color:var(--mute);display:block}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.num{display:block;font:2rem Georgia,serif;color:var(--acc)}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+.red{color:var(--red);font-weight:700}.grn{color:var(--grn)}
+</style>
+</head>
+<body>
+<main>
+<h1>Will your team deliver next year's number?</h1>
+<p class="mute">One view for your WBR or QBR: plan against actual, 12 month forecast, revenue at risk and the choices you have. Sample numbers are illustrative.</p>
+<p><strong>Privacy:</strong> this tool does not save or send the numbers you enter. They clear when you reload or close the page.</p>
+<h2>1. Last month: plan and actual</h2>
+<div class="grid" id="actuals"></div>
+<div class="grid" id="scorecard" style="margin-top:10px" aria-live="polite"></div>
+<h2>2. Forecast assumptions</h2>
+<div class="grid" id="inputs"></div>
+<h2>3. Levers beyond hiring</h2>
+<p class="mute">Phased in evenly over 6 months.</p>
+<div class="grid" id="levers"></div>
+<p id="err" class="red" role="alert"></p>
+<div id="results">
+<h2>4. Your two choices</h2>
+<div class="wrap"><table><thead><tr><th>Next 12 months</th><th>Hire only</th><th>Hire plus levers</th></tr></thead><tbody id="compare"></tbody></table></div>
+<h2>5. Month by month, with levers</h2>
+<div class="wrap"><table><thead><tr><th>Month</th><th>People needed</th><th>Productive capacity</th><th>Revenue at risk</th><th>Open roles</th></tr></thead><tbody id="rows"></tbody></table></div>
+<h2>6. Review summary</h2>
+<textarea id="brief" rows="14" readonly aria-label="Review summary"></textarea>
+<p><button id="copy">Copy summary</button></p>
+</div>
+<p class="mute">A planning estimate. New hires count as half productive while ramping. Check against actuals every month.</p>
+</main>
+<script>
+const A=[['pv','Planned volume',4200],['vol','Actual volume',4000],['ph','Planned headcount',44],['hc','Actual headcount',40]];
+const F=[['join','Confirmed joiners next month',2],['growth','Volume growth per month (%)',4],['prod','Units per person per month',100],['price','Revenue per unit',2500],['cost','Monthly cost per person',100000],['attr','Yearly attrition (%)',20],['lead','Months to hire',3],['ramp','Months to ramp up',2]];
+const L=[['up','Productivity gain (%)',10],['attr2','Attrition after retention work (%)',14]];
+const $=i=>document.getElementById(i);
+try{localStorage.removeItem('review-cockpit-v1')}catch(e){}
+[[A,'actuals'],[F,'inputs'],[L,'levers']].forEach(([list,box])=>list.forEach(f=>{const l=document.createElement('label');l.textContent=f[1];const n=document.createElement('input');n.type='number';n.id=f[0];n.min=0;n.value=f[2];n.autocomplete='off';n.oninput=run;l.append(n);$(box).append(l)}));
+const month=t=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth()+t,1).toLocaleDateString('en-GB',{month:'short',year:'numeric'})};
+const money=n=>Math.round(n).toLocaleString('en-IN');
+function model(v,up,attr){
+ const lead=Math.round(v.lead),R=Math.round(v.ramp),keep=Math.pow(1-attr/100,1/12);
+ const prod=t=>v.prod*(1+up/100*Math.min(1,t/6)),demand=t=>v.vol*Math.pow(1+v.growth/100,t),need=t=>demand(t)/prod(t);
+ const hires={};
+ const sum=(t,ramping)=>Object.entries(hires).reduce((a,[s,n])=>t<+s?a:a+n*Math.pow(keep,t-s)*(ramping&&t-s<R?.5:1),0);
+ const cap=t=>v.hc*Math.pow(keep,t)+v.join*Math.pow(keep,t-1)*(t-1<R?.5:1)+sum(t,true);
+ const heads=t=>v.hc*Math.pow(keep,t)+v.join*Math.pow(keep,t-1)+sum(t,false);
+ for(let s=lead+1;s<=12;s++){const short=need(s+R)-cap(s+R);if(short>0.001)hires[s]=Math.ceil(short/Math.pow(keep,R))}
+ const rows=[];let rev=0,risk=0,cost=0,total=0;
+ for(let t=1;t<=12;t++){const c=cap(t),lost=Math.max(0,demand(t)-c*prod(t))*v.price;
+  rev+=demand(t)*v.price-lost;risk+=lost;cost+=heads(t)*v.cost;total+=hires[t]||0;
+  rows.push({t,need:need(t),cap:c,lost,open:hires[t+lead]||0})}
+ return{rows,rev,risk,cost,total,now:hires[lead+1]||0,ratio:rev?cost/rev*100:0};
+}
+function run(){
+ const v={};[...A,...F,...L].forEach(f=>{v[f[0]]=Math.max(0,+$(f[0]).value||0)});
+ const bad=v.prod<=0||v.pv<=0||v.ph<=0||v.attr>=100||v.attr2>=100||v.lead>12||v.ramp>12||v.growth>50||v.up>100;
+ $('err').textContent=bad?'Check inputs: plan and units above 0, attrition under 100, growth up to 50, gain up to 100, hire and ramp months up to 12.':'';
+ $('results').hidden=bad;$('scorecard').hidden=bad;if(bad)return;
+ const vv=(v.vol-v.pv)/v.pv*100,hv=v.hc-v.ph,per=v.hc?v.vol/v.hc:0;
+ $('scorecard').innerHTML=[[`${vv>0?'+':''}${vv.toFixed(1)}%`,'volume against plan',vv<0],[`${hv>0?'+':''}${hv}`,'headcount against plan',hv<0],[per.toFixed(0),`units per person, plan ${(v.pv/v.ph).toFixed(0)}`,per<v.pv/v.ph]].map(x=>`<div class="card"><span class="num ${x[2]?'red':''}">${x[0]}</span>${x[1]}</div>`).join('');
+ const a=model(v,0,v.attr),b=model(v,v.up,v.attr2);
+ $('compare').innerHTML=[['Revenue delivered',money(a.rev),money(b.rev)],['Revenue at risk',money(a.risk),money(b.risk)],['People cost',money(a.cost),money(b.cost)],['People cost as % of revenue',a.ratio.toFixed(1)+'%',b.ratio.toFixed(1)+'%'],['Hires joining',a.total,b.total],['Roles to open now',a.now,b.now]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+ $('rows').innerHTML=b.rows.map(r=>`<tr><td>${month(r.t)}</td><td>${Math.ceil(r.need)}</td><td>${r.cap.toFixed(1)}</td><td class="${r.lost>0?'red':'grn'}">${r.lost>0?money(r.lost):'None'}</td><td>${r.open||''}</td></tr>`).join('');
+ $('brief').value=`BUSINESS REVIEW\n\nLast month: volume ${vv.toFixed(1)}% against plan, headcount ${hv>0?'+':''}${hv}, ${per.toFixed(0)} units per person.\n\nForecast, next 12 months (with levers):\nRevenue delivered ${money(b.rev)}, at risk ${money(b.risk)}\nPeople cost ${money(b.cost)}, ${b.ratio.toFixed(1)}% of revenue\nHires joining ${b.total}\n\nAgainst hiring alone: ${b.risk<=a.risk?'protects':'adds risk of'} ${money(Math.abs(a.risk-b.risk))} revenue, ${a.total-b.total>=0?a.total-b.total+' fewer':b.total-a.total+' more'} hires.\n\nDecisions needed:\n1. Open ${b.now} role(s) this month.\n2. Name an owner for the ${v.up}% productivity gain.\n3. Name an owner for bringing attrition from ${v.attr}% to ${v.attr2}%.`;
+}
+$('copy').onclick=e=>navigator.clipboard.writeText($('brief').value).then(()=>e.target.textContent='Copied').catch(()=>{$('brief').select();e.target.textContent='Select and copy the text'});
+run();
+</script>
+</body>
+</html>
